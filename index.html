@@ -205,6 +205,7 @@ input[type=text],select,textarea{width:100%;background:var(--panel2);border:1px 
           <div class="box" id="insp" hidden>
             <div class="field"><span class="lbl">Nom</span><input type="text" id="inName" maxlength="40"></div>
             <div class="field"><span class="lbl">Support</span><div class="seg" id="inMode"></div></div>
+            <div class="field"><span class="lbl">Orientation <output id="oRot"></output></span><input type="range" id="inRot" min="-85" max="85" step="1"></div>
             <div class="field"><span class="lbl">Sortie de la fumée</span><div class="seg" id="inExit"></div></div>
             <div class="field"><span class="lbl">Débit de fumée <output id="oSmoke"></output></span><input type="range" id="inSmoke" min="0" max="100"></div>
             <div class="field"><span class="lbl">Couleur de fumée <output id="oDark"></output></span><input type="range" id="inDark" min="0" max="100"></div>
@@ -382,7 +383,7 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 /* ------------------------------------------------------------------ */
 /* Données : vignettes                                                 */
 /* ------------------------------------------------------------------ */
-const BASE = {smoke:0, dark:50, pulse:0, fire:0, fill:'aucun', soot:false, victims:0, pose:'appel', exit:'ouverte', mediaKey:'alpha', mediaH:1.75, mediaY:-0.95};
+const BASE = {smoke:0, dark:50, pulse:0, fire:0, fill:'aucun', soot:false, victims:0, pose:'appel', exit:'ouverte', mediaKey:'alpha', mediaH:1.75, mediaY:-0.95, rot:0};
 const MKEYS = {alpha:'Transparence', noir:'Fond noir', vert:'Fond vert'};
 const VIGNETTES = [
   {key:'fum-claire', label:'Fumée claire', desc:'Fumée blanche à grise par une fenêtre ouverte', mode:'fenetre', p:{smoke:45, dark:20}},
@@ -899,11 +900,11 @@ function layout(m){
     if(carry && carry.id===m.id) { R.g.visible = true; }
     R.placed = true; R.g.visible = true;
     w = m.xr.w; h = m.xr.h;
-    R.g.position.fromArray(m.xr.p); R.g.rotation.set(0, m.xr.yaw, 0);
+    R.g.position.fromArray(m.xr.p); R.g.rotation.set(0, m.xr.yaw + (m.p.rot||0)*Math.PI/180, 0);
   } else {
     R.placed = true; R.g.visible = true;
     const r = m.rect; w = r.w*PW; h = r.h*PH;
-    R.g.position.set((r.u + r.w/2 - .5)*PW, (.5 - r.v - r.h/2)*PH, 0); R.g.rotation.set(0,0,0);
+    R.g.position.set((r.u + r.w/2 - .5)*PW, (.5 - r.v - r.h/2)*PH, 0); R.g.rotation.set(0, (m.p.rot||0)*Math.PI/180, 0);
   }
   R.w = w; R.h = h; R.k = kOf(m, w, h);
   R.g.updateMatrixWorld();
@@ -1467,6 +1468,7 @@ function renderInspector(){
     for(const [id, key, fmt] of [['Smoke','smoke',v=>v+' %'],['Dark','dark',v=>darkWord(v)],['Pulse','pulse',v=>v? v+' %':'aucune'],['Fire','fire',v=>fireWord(v)]]){
       const inp = $('#in'+id); if(document.activeElement !== inp) inp.value = p[key]; $('#o'+id).textContent = fmt(p[key]);
     }
+    if(document.activeElement !== $('#inRot')) $('#inRot').value = p.rot||0; $('#oRot').textContent = rotWord(p.rot||0);
     $('#inSoot').checked = p.soot;
     $('#vCount').textContent = p.victims;
     $('#inPose').value = p.pose;
@@ -1508,6 +1510,9 @@ function renderPupitre(){
 function renderAll(){ renderLists(); renderInspector(); renderPupitre(); renderOverlay(); }
 function select(id){ selId = id; renderAll(); }
 function edit(m, fn){ fn(m); layout(m); changed(); }
+function rotWord(d){ d = Math.round(d); return d === 0 ? 'de face' : Math.abs(d) >= 70 ? (d < 0 ? 'profil gauche ' : 'profil droit ') + Math.abs(d) + '°' : (d < 0 ? '↶ ' : '↷ ') + Math.abs(d) + '°'; }
+$('#inRot').oninput = e => { const m = selM(); if(m){ m.p.rot = +e.target.value; $('#oRot').textContent = rotWord(m.p.rot); layout(m); changed(); } };
+$('#inRot').ondblclick = () => { const m = selM(); if(m){ m.p.rot = 0; layout(m); changed(); } };
 
 $('#inName').oninput = e => { const m = selM(); if(m){ m.name = e.target.value || 'Sans nom'; changed(); } };
 for(const [id, key] of [['Smoke','smoke'],['Dark','dark'],['Pulse','pulse'],['Fire','fire']]){
@@ -1756,7 +1761,7 @@ function hintSprite(){
 function xrHintUpdate(){
   if(!xrHint) return;
   const unplaced = cfg.modules.filter(m => !m.xr).length;
-  if(carry) xrHint.userData.draw([`Placer : ${carry.name}`, 'Gâchette : poser sur la fenêtre', 'Joystick ↕ distance · ↔ taille']);
+  if(carry) xrHint.userData.draw([`Placer : ${carry.name}`, 'Gâchette : poser sur la fenêtre', 'Stick droit ↕ distance ↔ taille · gauche ↔ tourner']);
   else xrHint.userData.draw([unplaced ? `${unplaced} vignette(s) à poser` : 'Toutes les vignettes sont posées', 'Gâchette : prendre la suivante ou en viser une', 'Poignée : masquer ce panneau']);
 }
 function setupControllers(){
@@ -1780,6 +1785,7 @@ const HM_BTNS = [
   ['small', 'Plus petite'], ['big', 'Plus grande'],
   ['veil-', 'Enfumage −'], ['veil+', 'Enfumage +'],
   ['next', 'Vignette suivante'], ['drop', 'Poser ici'],
+  ['rotL', 'Tourner ↶'], ['rotR', 'Tourner ↷'],
   ['cal', 'Caler la façade'], ['hint', 'Aide on/off'],
 ];
 const handMenu = new THREE.Group(); handMenu.visible = false; scene.add(handMenu);
@@ -1870,6 +1876,7 @@ function hmAction(k){
   if(k==='hint'){ if(xrHint) xrHint.visible = !xrHint.visible; return; }
   if(k==='drop'){ if(carry){ carry = null; changed(); xrHintUpdate(); } return; }
   if(!tgt) return;
+  if(k==='rotL' || k==='rotR'){ tgt.p.rot = clamp((tgt.p.rot||0) + (k==='rotR' ? 15 : -15), -85, 85); layout(tgt); changed(); return; }
   if(k==='big' || k==='small'){ const f = k==='big' ? 1.1 : 1/1.1; tgt.xr.w = clamp(tgt.xr.w*f, 0.2, 40); tgt.xr.h = clamp(tgt.xr.h*f, 0.2, 40); layout(tgt); changed(); return; }
   if(k==='near' || k==='far'){
     const f = k==='far' ? 1.15 : 1/1.15;
@@ -1905,7 +1912,21 @@ function addForXR(v){
   const m = {id:uid(), type:v.key, name:v.label, mode:v.mode, visible:true, rect:{u:.45, v:.45, w:w/PW, h:h/PH}, xr:null, p:{...BASE, ...v.p}};
   cfg.modules.push(m); layout(m); select(m.id); changed(); toast('Vignette ajoutée : posez-la avec la gâchette dans le casque.');
 }
+// orientation au joystick : stick gauche ↔ à tout moment, stick droit ↔ quand on ne porte pas de vignette
+let rotDirty = 0;
+function rotFrame(dt){
+  const tgt = carry || (selM() && selM().xr ? selM() : null); if(!tgt) return;
+  let v = 0;
+  for(const c of controllers){
+    const src = c.userData.src, gp = src && src.gamepad; if(!gp || gp.axes.length < 4) continue;
+    if(src.handedness === 'right' && carry) continue;
+    const ax = gp.axes[2]; if(Math.abs(ax) > 0.2 && Math.abs(ax) > Math.abs(gp.axes[3])) v += ax;
+  }
+  if(!v){ if(rotDirty){ rotDirty = 0; changed(); } return; }
+  tgt.p.rot = clamp((tgt.p.rot||0) + v*dt*60, -85, 85); layout(tgt); rotDirty = 1;
+}
 function xrFrame(dt){
+  rotFrame(dt);
   if(!carry) return;
   const c = carry._ctrl || controllers[1];
   const src = c.userData.src;
@@ -1913,7 +1934,7 @@ function xrFrame(dt){
   if(gp && gp.axes.length >= 4){
     const ax = gp.axes[2], ay = gp.axes[3];
     if(Math.abs(ay) > 0.15) carryDist = clamp(carryDist * Math.exp(-ay*dt*1.2), 1.5, 80);
-    if(Math.abs(ax) > 0.15){ const f = Math.exp(ax*dt*0.8); carry.xr.w = clamp(carry.xr.w*f, 0.3, 30); carry.xr.h = clamp(carry.xr.h*f, 0.3, 30); }
+    if(Math.abs(ax) > 0.15 && src.handedness !== 'left'){ const f = Math.exp(ax*dt*0.8); carry.xr.w = clamp(carry.xr.w*f, 0.3, 30); carry.xr.h = clamp(carry.xr.h*f, 0.3, 30); }
   }
   const {o, d} = controllerRay(c);
   let p = o.clone().addScaledVector(d, carryDist);

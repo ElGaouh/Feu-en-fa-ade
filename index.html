@@ -766,7 +766,8 @@ const VG = {
 };
 const SKIN = ['#e8bfa0','#c9936c','#8d5a3b','#f1cdb3'], CLOTH = ['#3b5f8a','#a33a35','#e2ddd0','#5b6b3a','#2e2e33','#c98a2b','#6b4c8a'], PANTS = ['#26303b','#3a3a3a','#4b3b2b','#1f2a44'];
 const matCache = {};
-const lam = c => matCache[c] || (matCache[c] = new THREE.MeshLambertMaterial({color:c}));
+// victimes : masquées là où le cache d'appui (valeur de pochoir 255) a été dessiné
+const lam = c => matCache[c] || (matCache[c] = new THREE.MeshLambertMaterial({color:c, stencilWrite:true, stencilRef:255, stencilFunc:THREE.NotEqualStencilFunc, stencilFail:THREE.KeepStencilOp, stencilZFail:THREE.KeepStencilOp, stencilZPass:THREE.KeepStencilOp}));
 function makeVictim(seed){
   let s = seed*9301+49297; const r = () => (s = (s*16807)%2147483647)/2147483647;
   const pick = a => a[Math.floor(r()*a.length)];
@@ -789,6 +790,8 @@ function makeVictim(seed){
 
 /* -- occultation : un plan invisible qui masque ce qui se trouve « dans » le mur -- */
 const occMat = new THREE.MeshBasicMaterial({colorWrite:false, side:THREE.DoubleSide});
+// au casque : cache sous l'appui qui n'agit que sur les victimes (pochoir), sans rien écrire en profondeur, donc sans découper fumée ni voile
+const occXRMat = new THREE.MeshBasicMaterial({colorWrite:false, depthWrite:false, side:THREE.DoubleSide, stencilWrite:true, stencilRef:255, stencilFunc:THREE.AlwaysStencilFunc, stencilZPass:THREE.ReplaceStencilOp});
 function occGeo(mode, w, h, k, extra){
   // zone masquée autour de l'ouverture, découpée en cellules : on retire sa propre ouverture
   // et celles des vignettes voisines (extra) pour ne jamais cacher leur intérieur
@@ -832,6 +835,16 @@ function updateOccluders(){
   for(const m of cfg.modules){
     const R = RT.get(m.id); if(!R || !R.placed) continue;
     if(m.mode === 'balcon'){ if(R.occKey !== 'balcon'){ R.occKey = 'balcon'; R.occ.geometry.dispose(); R.occ.geometry = new THREE.BufferGeometry(); } continue; }
+    if(xrActive){
+      const key = 'xr|' + m.mode + '|' + R.w.toFixed(3) + '|' + R.h.toFixed(3);
+      if(key === R.occKey) continue;
+      R.occKey = key; R.occ.geometry.dispose();
+      const g = new THREE.BufferGeometry();
+      if(m.mode === 'fenetre'){ const x0 = -R.w/2, x1 = R.w/2, y1 = -R.h/2, y0 = y1 - 1.4*R.k;
+        g.setAttribute('position', new THREE.Float32BufferAttribute([x0,y0,0, x1,y0,0, x1,y1,0, x0,y0,0, x1,y1,0, x0,y1,0], 3)); }
+      R.occ.geometry = g; R.occ.material = occXRMat; continue;
+    }
+    R.occ.material = occMat;
     const ex = neighbourHoles(m, R);
     const key = [m.mode, R.w.toFixed(3), R.h.toFixed(3), R.k.toFixed(3), ...ex.map(r => r.map(v => v.toFixed(2)).join(','))].join('|');
     if(key === R.occKey) continue;
@@ -862,7 +875,7 @@ function ensureRT(m){
   const g = new THREE.Group(); scene.add(g);
   const fillMat = new THREE.ShaderMaterial({uniforms:{uDark:{value:0}, uGlow:{value:0}, uTime:{value:0}, uTint:{value:new THREE.Color(0.05,0.045,0.04)}}, vertexShader:FILL_VS, fragmentShader:FILL_FS, transparent:true, depthWrite:false, premultipliedAlpha:true, blending:THREE.CustomBlending, blendSrc:THREE.OneFactor, blendDst:THREE.OneMinusSrcAlphaFactor});
   // pochoir : le fond de la pièce n'est visible qu'à travers SA propre ouverture, jamais par la fenêtre voisine
-  const sid = (nextSid = nextSid % 255 + 1);
+  const sid = (nextSid = nextSid % 254 + 1);
   Object.assign(fillMat, {stencilWrite:true, stencilRef:sid, stencilFunc:THREE.EqualStencilFunc, stencilFail:THREE.KeepStencilOp, stencilZFail:THREE.KeepStencilOp, stencilZPass:THREE.KeepStencilOp});
   const fill = new THREE.Mesh(new THREE.PlaneGeometry(1,1), fillMat); fill.renderOrder = 1; g.add(fill);
   const holeMat = new THREE.MeshBasicMaterial({colorWrite:false, depthWrite:false, side:THREE.DoubleSide, stencilWrite:true, stencilRef:sid, stencilFunc:THREE.AlwaysStencilFunc, stencilZPass:THREE.ReplaceStencilOp});
@@ -915,7 +928,7 @@ function layout(m){
   // au casque / en RA, la vraie fenêtre est déjà là : pas de fond de pièce ni de plaque de suie, qui y apparaissaient comme des cadres semi-transparents
   R.fill.visible = m.mode!=='toit' && !xrActive; R.soot.visible = !xrActive;
   R.fill.position.set(0, 0, -depth); R.fill.scale.set(w*1.5, h*1.5, 1);
-  R.hole.scale.set(w, h, 1); R.hole.visible = m.mode!=='toit';
+  R.hole.scale.set(w, h, 1); R.hole.visible = m.mode!=='toit' && !xrActive;
   R.soot.scale.set(Math.max(w*1.15, 1.4*k), Math.max(h*1.3, 1.9*k), 1);
   R.soot.position.set(0, h/2 + R.soot.scale.y/2 - 0.08*k, 0.012);
   R.glow.scale.set(Math.max(w,1.3*k)*4.2, Math.max(w,1.3*k)*4.2, 1); R.glow.position.set(0, h*0.35, 0.03*k);
@@ -1890,7 +1903,7 @@ function onXRSelect(c){
   { const b = hmHit(c); if(b){ hmAction(b.userData.k); return; } }
   if(qcal){ questCalStep(c); return; }
   if(c.userData.src && c.userData.src.targetRayMode === 'screen') return;   // sur téléphone : appui long géré par l'interface tactile
-  if(carry){ carry = null; changed(); xrHintUpdate(); return; }
+  if(carry){ if(carry._wall) setPlane(new V3().fromArray(carry.xr.p), carry.xr.yaw); carry._wall = null; carry = null; changed(); xrHintUpdate(); return; }
   // viser une vignette déjà posée
   const {o, d} = controllerRay(c); ray.set(o, d);
   let best = null, bestD = 1e9;
@@ -1937,11 +1950,19 @@ function xrFrame(dt){
     if(Math.abs(ax) > 0.15 && src.handedness !== 'left'){ const f = Math.exp(ax*dt*0.8); carry.xr.w = clamp(carry.xr.w*f, 0.3, 30); carry.xr.h = clamp(carry.xr.h*f, 0.3, 30); }
   }
   const {o, d} = controllerRay(c);
-  let p = o.clone().addScaledVector(d, carryDist);
-  if(xrPlane && !(gp && Math.abs(gp.axes[3]) > 0.15)){ const hit = rayPlane(o, d, xrPlane); if(hit) p = hit; }
-  const yaw = xrPlane ? xrPlane.yaw : Math.atan2(-d.x, -d.z);   // la vignette fait face à l'utilisateur
+  const wh = c.userData.hit && c.userData.hit.wall ? c.userData.hit : null;
+  let p = o.clone().addScaledVector(d, carryDist), yaw;
+  if(wh){
+    // le rayon touche un mur réel : la vignette s'y plaque, orientée comme le mur
+    p = wh.p.clone().addScaledVector(wh.n, 0.02); yaw = Math.atan2(wh.n.x, wh.n.z); carryDist = o.distanceTo(p);
+    carry._wall = {p:p.clone(), yaw};
+  } else {
+    if(xrPlane && !(gp && Math.abs(gp.axes[3]) > 0.15)){ const hit = rayPlane(o, d, xrPlane); if(hit) p = hit; }
+    yaw = xrPlane ? xrPlane.yaw : Math.atan2(-d.x, -d.z);   // la vignette fait face à l'utilisateur
+    carry._wall = null;
+  }
   carry.xr.p = [p.x, p.y, p.z]; carry.xr.yaw = yaw;
-  if(!xrPlane) setPlane(p, yaw);
+  if(!xrPlane && !wh) setPlane(p, yaw);
   layout(carry);
 }
 /* -- téléphone / tablette : appui long pour poser, régler ou supprimer, sur un plan de façade commun -- */
@@ -2149,11 +2170,32 @@ function xrDiagFrame(frame){
   txt += ' · surface ' + (!xrHitSrc ? 'indisponible' : xrHit ? (xrHit.wall ? 'mur détecté' : 'sol détecté') : 'non détectée');
   el.textContent = txt; el.classList.toggle('bad', bad);
 }
-let hitTick = 0, xrHit = null;
+let hitTick = 0, xrHit = null, questXR = false;
+/* casque : test d'impact le long du rayon de chaque manette / main, sur les murs reconnus par le Quest */
+function ctrlHitFrame(frame){
+  const session = renderer.xr.getSession(); if(!session || !frame) return;
+  const ref = renderer.xr.getReferenceSpace();
+  for(const c of controllers){
+    const src = c.userData.src;
+    if(!src || src.targetRayMode !== 'tracked-pointer'){ c.userData.hit = null; continue; }
+    if(c.userData.htsFor !== src){
+      c.userData.htsFor = src; c.userData.hts = null; c.userData.hit = null;
+      if(session.requestHitTestSource) session.requestHitTestSource({space: src.targetRaySpace}).then(h => { if(c.userData.htsFor === src) c.userData.hts = h; }).catch(() => {});
+    }
+    if(!c.userData.hts) continue;
+    const res = frame.getHitTestResults(c.userData.hts), pose = res.length ? res[0].getPose(ref) : null;
+    if(!pose){ c.userData.hit = null; continue; }
+    const mtx = new THREE.Matrix4().fromArray(pose.transform.matrix);
+    const p = new V3().setFromMatrixPosition(mtx), n = new V3().setFromMatrixColumn(mtx, 1).normalize();
+    const o = new V3().setFromMatrixPosition(c.matrixWorld); if(n.dot(o.clone().sub(p)) < 0) n.negate();
+    c.userData.hit = {p, n, wall: Math.abs(n.y) < 0.5};
+  }
+}
 const reticle = new THREE.Mesh(new THREE.RingGeometry(0.07, 0.1, 32), new THREE.MeshBasicMaterial({color:0xf3b61f, depthTest:false, transparent:true, opacity:.9}));
 reticle.renderOrder = 30; reticle.visible = false; scene.add(reticle);
 function xrHitFrame(frame){
-  if(!xrHitSrc || !frame){ reticle.visible = false; return; }
+  ctrlHitFrame(frame);
+  if(!xrHitSrc || !frame || questXR){ reticle.visible = false; return; }
   if(++hitTick % 2) return;
   const ref = renderer.xr.getReferenceSpace(); const res = frame.getHitTestResults(xrHitSrc);
   const pose = res.length ? res[0].getPose(ref) : null;
@@ -2176,10 +2218,10 @@ async function startXR(){
     try{ session = await navigator.xr.requestSession('immersive-ar', {optionalFeatures:['local-floor','dom-overlay','hit-test','hand-tracking','anchors'], domOverlay:{root:xrui}}); renderer.xr.setReferenceSpaceType('local-floor'); floorLocal = true; }
     catch(e){ floorLocal = false; session = await navigator.xr.requestSession('immersive-ar', {optionalFeatures:['dom-overlay','hit-test','hand-tracking','anchors'], domOverlay:{root:xrui}}); renderer.xr.setReferenceSpaceType('local'); }
     await renderer.xr.setSession(session);
-    xrPlane = null; xrHitSrc = null; xrHit = null; xrHitDist = null;
+    xrPlane = null; xrHitSrc = null; xrHit = null; xrHitDist = null; questXR = false; for(const c of controllers){ c.userData.hts = null; c.userData.htsFor = null; c.userData.hit = null; }
     if(session.domOverlayState){ xrui.hidden = false; xrUIRender(); }
     try{ const vs = await session.requestReferenceSpace('viewer'); xrHitSrc = await session.requestHitTestSource({space:vs}); }catch(e){ xrHitSrc = null; }
-    xrActive = true; renderer.setClearColor(0x000000, 0); photoMesh.visible = false;
+    xrActive = true; questXR = !session.domOverlayState; renderer.setClearColor(0x000000, 0); photoMesh.visible = false;
     if(!controllers.length) setupControllers();
     if(!session.domOverlayState) showHandMenu(true);
     layoutAll(); xrHintUpdate(); renderAll();
